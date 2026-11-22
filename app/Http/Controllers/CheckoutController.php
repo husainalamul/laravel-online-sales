@@ -6,138 +6,121 @@ use App\Http\Requests\CheckoutRequest;
 use App\Models\Order;
 use App\Models\Product;
 use App\Models\ShippingService;
+use App\Models\StockMovement;
 use Illuminate\Http\RedirectResponse;
-use Illuminate\Support\Facades\Auth;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
-use RuntimeException;
 
 class CheckoutController extends Controller
 {
-    public function index(): View|RedirectResponse
+    public function index(Request $request): View|RedirectResponse
     {
-        $cart = session('cart', []);
-
-        if (empty($cart)) {
-            return redirect()->route('cart.index')
-                ->with('error', 'Keranjang belanja kamu masih kosong.');
+        $cart = $request->session()->get('cart', []);
+        if ($cart === []) {
+            return redirect()->route('cart.index')->with('error', 'Keranjang masih kosong.');
         }
 
-        $products = Product::whereIn('id', array_keys($cart))
-            ->where('is_active', true)
-            ->get()
-            ->keyBy('id');
-
-        $items = [];
+        $products = Product::whereIn('id', array_keys($cart))->get()->keyBy('id');
+        $items = collect();
         $subtotal = 0;
 
-        foreach ($cart as $productId => $qty) {
-            if (! isset($products[$productId])) {
+        foreach ($cart as $productId => $quantity) {
+            $product = $products->get($productId);
+            if (! $product) {
                 continue;
             }
-
-            $product = $products[$productId];
-            $itemSubtotal = $product->price * $qty;
-            $subtotal += $itemSubtotal;
-
-            $items[] = [
-                'product' => $product,
-                'qty' => $qty,
-                'subtotal' => $itemSubtotal,
-            ];
+            $lineTotal = (float) $product->price * $quantity;
+            $subtotal += $lineTotal;
+            $items->push(compact('product', 'quantity', 'lineTotal'));
         }
 
-        if (empty($items)) {
-            session()->forget('cart');
-
-            return redirect()->route('cart.index')
-                ->with('error', 'Produk di keranjang sudah tidak tersedia.');
-        }
-
-        $shippingServices = ShippingService::where('is_active', true)
-            ->orderBy('cost')
-            ->get();
-
-        return view('checkout.index', compact('items', 'subtotal', 'shippingServices'));
+        return view('checkout.index', [
+            'items' => $items,
+            'subtotal' => $subtotal,
+            'shippingServices' => ShippingService::where('is_active', true)->orderBy('courier')->get(),
+        ]);
     }
 
     public function store(CheckoutRequest $request): RedirectResponse
     {
-        $cart = session('cart', []);
-
-        if (empty($cart)) {
-            return redirect()->route('cart.index')
-                ->with('error', 'Keranjang belanja kamu masih kosong.');
+        $cart = $request->session()->get('cart', []);
+        if ($cart === []) {
+            return redirect()->route('cart.index')->with('error', 'Keranjang masih kosong.');
         }
 
-        $data = $request->validated();
+        $order = DB::transaction(function () use ($request, $cart) {
+            $shipping = ShippingService::whereKey($request->integer('shipping_service_id'))
+                ->where('is_active', true)
+                ->firstOrFail();
 
-        try {
-            $order = DB::transaction(function () use ($data, $cart) {
-                $shipping = ShippingService::where('id', $data['shipping_service_id'])
-                    ->where('is_active', true)
-                    ->firstOrFail();
+            $lockedProducts = Product::whereIn('id', array_keys($cart))
+                ->lockForUpdate()
+                ->get()
+                ->keyBy('id');
 
-                // Kunci baris produk (pessimistic lock) untuk mencegah stok minus saat transaksi bersamaan
-                $products = Product::whereIn('id', array_keys($cart))
-                    ->lockForUpdate()
-                    ->get()
-                    ->keyBy('id');
-
-                $subtotal = 0;
-                $orderItemsPayload = [];
-
-                foreach ($cart as $productId => $qty) {
-                    $product = $products->get($productId);
-
-                    if (! $product || ! $product->is_active) {
-                        throw new RuntimeException('Salah satu produk di keranjang sudah tidak tersedia.');
-                    }
-
-                    if ($qty > $product->stock) {
-                        throw new RuntimeException("Stok produk \"{$product->name}\" tidak mencukupi (sisa: {$product->stock}).");
-                    }
-
-                    $lineSubtotal = $product->price * $qty;
-                    $subtotal += $lineSubtotal;
-
-                    $orderItemsPayload[] = [
-                        'product_id' => $product->id,
-                        'product_name' => $product->name,
-                        'price' => $product->price,
-                        'qty' => $qty,
-                        'subtotal' => $lineSubtotal,
-                    ];
-
-                    $product->decrement('stock', $qty);
+            $subtotal = 0;
+            foreach ($cart as $productId => $quantity) {
+                $product = $lockedProducts->get($productId);
+                if (! $product || ! $product->is_active || $quantity > $product->stock) {
+                    throw ValidationException::withMessages([
+                        'cart' => 'Stok berubah. Periksa kembali keranjang Anda.',
+                    ]);
                 }
+                $subtotal += (float) $product->price * $quantity;
+            }
 
-                $order = Order::create([
-                    'order_number' => 'INV-' . now()->format('Ymd') . '-' . strtoupper(Str::random(6)),
-                    'user_id' => Auth::id(),
-                    'shipping_service_id' => $shipping->id,
-                    'recipient_name' => $data['recipient_name'],
-                    'recipient_phone' => $data['recipient_phone'],
-                    'shipping_address' => $data['shipping_address'],
-                    'subtotal' => $subtotal,
-                    'shipping_cost' => $shipping->cost,
-                    'total' => $subtotal + $shipping->cost,
-                    'status' => 'pending',
-                    'notes' => $data['notes'] ?? null,
+            $code = 'ORD-'.now()->format('Ymd').'-'.Str::upper(Str::random(6));
+
+            $order = Order::create([
+                'code' => $code,
+                'user_id' => $request->user()->id,
+                'shipping_service_id' => $shipping->id,
+                'recipient_name' => $request->string('recipient_name')->toString(),
+                'phone' => $request->string('phone')->toString(),
+                'address' => $request->string('address')->toString(),
+                'shipping_courier' => $shipping->courier,
+                'shipping_service' => $shipping->service,
+                'shipping_eta' => $shipping->eta,
+                'subtotal' => $subtotal,
+                'shipping_cost' => $shipping->cost,
+                'grand_total' => $subtotal + (float) $shipping->cost,
+                'status' => 'pending',
+                'ordered_at' => now(),
+            ]);
+
+            foreach ($cart as $productId => $quantity) {
+                $product = $lockedProducts->get($productId);
+                $lineTotal = (float) $product->price * $quantity;
+
+                $order->items()->create([
+                    'product_id' => $product->id,
+                    'product_name' => $product->name,
+                    'price' => $product->price,
+                    'quantity' => $quantity,
+                    'subtotal' => $lineTotal,
                 ]);
 
-                $order->items()->createMany($orderItemsPayload);
+                $product->decrement('stock', $quantity);
 
-                return $order;
-            });
-        } catch (RuntimeException $e) {
-            return redirect()->route('cart.index')->with('error', $e->getMessage());
-        }
+                StockMovement::create([
+                    'product_id' => $product->id,
+                    'user_id' => $request->user()->id,
+                    'type' => 'OUT',
+                    'quantity' => $quantity,
+                    'reference' => $code,
+                    'note' => 'Checkout pelanggan',
+                    'movement_at' => now(),
+                ]);
+            }
 
-        session()->forget('cart');
+            return $order;
+        });
 
-        return redirect()->route('orders.show', $order)
-            ->with('success', 'Pesanan berhasil dibuat! Silakan selesaikan pembayaran.');
+        $request->session()->forget('cart');
+
+        return redirect()->route('orders.show', $order)->with('success', 'Checkout berhasil. Pesanan menunggu validasi admin.');
     }
 }

@@ -2,51 +2,60 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Order extends Model
 {
+    use HasFactory;
+
     protected $fillable = [
-        'order_number',
+        'code',
         'user_id',
         'shipping_service_id',
         'recipient_name',
-        'recipient_phone',
-        'shipping_address',
+        'phone',
+        'address',
+        'shipping_courier',
+        'shipping_service',
+        'shipping_eta',
         'subtotal',
         'shipping_cost',
-        'total',
+        'grand_total',
         'status',
-        'notes',
+        'ordered_at',
+        'validated_by',
+        'validated_at',
     ];
 
-    public const STATUS_LABELS = [
-        'pending'   => 'Menunggu Pembayaran',
-        'paid'      => 'Sudah Dibayar',
-        'shipped'   => 'Dikirim',
-        'completed' => 'Selesai',
-        'cancelled' => 'Dibatalkan',
-    ];
-
-    public function getStatusLabelAttribute(): string
+    protected function casts(): array
     {
-        return self::STATUS_LABELS[$this->status] ?? ucfirst($this->status);
+        return [
+            'subtotal' => 'decimal:2',
+            'shipping_cost' => 'decimal:2',
+            'grand_total' => 'decimal:2',
+            'ordered_at' => 'datetime',
+            'validated_at' => 'datetime',
+        ];
     }
 
-    public function user(): BelongsTo
+    public function user()
     {
         return $this->belongsTo(User::class);
     }
 
-    public function shippingService(): BelongsTo
+    public function items()
+    {
+        return $this->hasMany(OrderItem::class);
+    }
+
+    public function shippingService()
     {
         return $this->belongsTo(ShippingService::class);
     }
 
-    public function items(): HasMany
+    public function validator()
     {
-        return $this->hasMany(OrderItem::class);
+        return $this->belongsTo(User::class, 'validated_by');
     }
 }
