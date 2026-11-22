@@ -11,10 +11,10 @@
     <div class="top-note">Pilihan sederhana. Belanja lebih nyaman.</div>
     <header class="site-header">
         <nav class="container nav" aria-label="Navigasi utama">
-            <a class="brand" href="{{ route('shop.index') }}">
+            <a class="brand" href="{{ route('catalog.index') }}">
                 <span class="brand-mark" aria-hidden="true">↗</span>ruangbelanja<span style="color:#7aa487">.</span>
             </a>
-            <a href="{{ route('shop.index') }}" @if(request()->routeIs('shop.*')) aria-current="page" @endif>Jelajahi Produk</a>
+            <a href="{{ route('catalog.index') }}" @if(request()->routeIs('catalog.*')) aria-current="page" @endif>Jelajahi Produk</a>
 
             @auth
                 @if(auth()->user()->role === 'customer')

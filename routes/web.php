@@ -1,12 +1,28 @@
 <?php
 
-use App\Http\Controllers\Admin\ShippingServiceController;
-use App\Http\Controllers\Admin\StockController;
 use App\Http\Controllers\Admin\CategoryController;
 use App\Http\Controllers\Admin\ProductController as AdminProductController;
+use App\Http\Controllers\Admin\ShippingServiceController;
+use App\Http\Controllers\Admin\StockController;
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\CartController;
+use App\Http\Controllers\CatalogController;
 use Illuminate\Support\Facades\Route;
 
+// Storefront / Katalog Publik
+Route::get('/', [CatalogController::class, 'index'])->name('catalog.index');
+Route::get('/products/{slug}', [CatalogController::class, 'show'])->name('catalog.show');
+
+// Keranjang Belanja (Khusus Customer Login)
+Route::prefix('cart')->name('cart.')->middleware(['auth', 'role:customer'])->group(function () {
+    Route::get('/', [CartController::class, 'index'])->name('index');
+    Route::post('/add/{product}', [CartController::class, 'add'])->name('add');
+    Route::patch('/{product}', [CartController::class, 'update'])->name('update');
+    Route::delete('/{product}', [CartController::class, 'remove'])->name('remove');
+    Route::delete('/', [CartController::class, 'clear'])->name('clear');
+});
+
+// Autentikasi
 Route::middleware('guest')->group(function () {
     Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
     Route::post('/login', [AuthController::class, 'login'])->name('login.store');
@@ -16,15 +32,19 @@ Route::middleware('guest')->group(function () {
 
 Route::post('/logout', [AuthController::class, 'logout'])->middleware('auth')->name('logout');
 
+// Panel Admin
 Route::prefix('admin')->name('admin.')->middleware(['auth', 'role:admin'])->group(function () {
+    Route::get('/', function () {
+        return 'Dashboard admin (sementara)';
+    })->name('dashboard');
+
     Route::get('/categories', [CategoryController::class, 'index'])->name('categories.index');
     Route::post('/categories', [CategoryController::class, 'store'])->name('categories.store');
     Route::put('/categories/{category}', [CategoryController::class, 'update'])->name('categories.update');
     Route::delete('/categories/{category}', [CategoryController::class, 'destroy'])->name('categories.destroy');
-    Route::resource('products', AdminProductController::class)->except('show');
-});
 
-Route::prefix('admin')->name('admin.')->middleware(['auth', 'role:admin'])->group(function () {
+    Route::resource('products', AdminProductController::class)->except('show');
+
     Route::get('/stock', [StockController::class, 'index'])->name('stock.index');
     Route::get('/stock/create', [StockController::class, 'create'])->name('stock.create');
     Route::post('/stock', [StockController::class, 'store'])->name('stock.store');
@@ -34,12 +54,3 @@ Route::prefix('admin')->name('admin.')->middleware(['auth', 'role:admin'])->grou
     Route::put('/shipping/{shippingService}', [ShippingServiceController::class, 'update'])->name('shipping.update');
     Route::delete('/shipping/{shippingService}', [ShippingServiceController::class, 'destroy'])->name('shipping.destroy');
 });
-
-// ===== ROUTE SEMENTARA (dihapus pada M4.2 dan M7.4) =====
-Route::get('/', function () {
-    return view('layouts.app');
-})->name('shop.index');
-
-Route::get('/admin', function () {
-    return 'Dashboard admin (sementara)';
-})->middleware(['auth', 'role:admin'])->name('admin.dashboard');
