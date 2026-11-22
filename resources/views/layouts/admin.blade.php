@@ -23,7 +23,7 @@
                     <a href="{{ route($route) }}" @if(request()->routeIs($route==='admin.dashboard'?$route:str_replace('.index','.*',$route))) aria-current="page" @endif>{{ $label }}</a>
                 @endif
             @endforeach
-            <a href="{{ route('shop.index') }}">↗ Lihat Toko</a>
+            <a href="{{ route('catalog.index') }}">↗ Lihat Toko</a>
             <form method="POST" action="{{ route('logout') }}">
                 @csrf
                 <button class="btn-light">Keluar</button>
