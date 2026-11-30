@@ -18,5 +18,14 @@ class AdminUserSeeder extends Seeder
                 'role' => 'admin',
             ]
         );
+
+        User::updateOrCreate(
+            ['email' => 'customer.huda@gmail.com'],
+            [
+                'name' => 'Customer Huda',
+                'password' => Hash::make('Password123!'),
+                'role' => 'customer',
+            ]
+        );
     }
 }
